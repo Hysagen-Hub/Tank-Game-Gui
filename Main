@@ -1,0 +1,558 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local hrp = character:WaitForChild("HumanoidRootPart")
+
+local boostForce = 50
+local isToggled = false
+local guiActive = true
+
+local MAX_SPEED = 300
+local lockedY = nil
+local lastPosition = Vector3.zero
+local resetFlag = false
+local isAirborne = false
+
+local espEnabled = false
+local espObjects = {}
+local liveFolder = workspace:FindFirstChild("Live")
+
+local attachment = Instance.new("Attachment")
+local velocity = Instance.new("LinearVelocity")
+velocity.MaxForce = 0
+velocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+velocity.Attachment0 = attachment
+attachment.Parent = hrp
+velocity.Parent = hrp
+
+local targetVelocity = Vector3.new()
+local currentVelocity = Vector3.new()
+
+local function restorePhysics()
+    lockedY = nil
+    if velocity then
+        velocity.MaxForce = 0
+        velocity.VectorVelocity = Vector3.zero
+    end
+end
+
+local function hardReset()
+    lockedY = nil
+    lastPosition = Vector3.zero
+    resetFlag = true
+    task.delay(1.5, function()
+        resetFlag = false
+    end)
+end
+
+player.CharacterAdded:Connect(function(c)
+    character = c
+    hrp = c:WaitForChild("HumanoidRootPart")
+    humanoid = c:WaitForChild("Humanoid")
+    
+    attachment.Parent = hrp
+    velocity.Parent = hrp
+    
+    hardReset()
+end)
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "VelocityControlPro"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = player:WaitForChild("PlayerGui")
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 280, 0, 300)
+mainFrame.Position = UDim2.new(0.05, 0, 0.3, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(18, 22, 28)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Draggable = true
+mainFrame.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = mainFrame
+
+local stroke = Instance.new("UIStroke")
+stroke.Thickness = 1.5
+stroke.Color = Color3.fromRGB(60, 160, 240)
+stroke.Transparency = 0.7
+stroke.Parent = mainFrame
+
+local titleBar = Instance.new("Frame")
+titleBar.Size = UDim2.new(1, 0, 0, 40)
+titleBar.BackgroundColor3 = Color3.fromRGB(25, 30, 38)
+titleBar.BorderSizePixel = 0
+titleBar.Parent = mainFrame
+
+local titleCorner = Instance.new("UICorner")
+titleCorner.CornerRadius = UDim.new(0, 12)
+titleCorner.Parent = titleBar
+
+local titleText = Instance.new("TextLabel")
+titleText.Size = UDim2.new(1, -45, 1, 0)
+titleText.Position = UDim2.new(0, 15, 0, 0)
+titleText.Text = "TANK GAME"
+titleText.TextColor3 = Color3.fromRGB(220, 230, 255)
+titleText.BackgroundTransparency = 1
+titleText.TextSize = 16
+titleText.Font = Enum.Font.GothamBold
+titleText.TextXAlignment = Enum.TextXAlignment.Left
+titleText.Parent = titleBar
+
+local closeButton = Instance.new("TextButton")
+closeButton.Size = UDim2.new(0, 28, 0, 28)
+closeButton.Position = UDim2.new(1, -35, 0, 6)
+closeButton.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
+closeButton.Text = "X"
+closeButton.TextColor3 = Color3.new(1, 1, 1)
+closeButton.TextSize = 16
+closeButton.Font = Enum.Font.GothamBold
+closeButton.AutoButtonColor = false
+closeButton.Parent = titleBar
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 8)
+closeCorner.Parent = closeButton
+
+local statusFrame = Instance.new("Frame")
+statusFrame.Size = UDim2.new(0.9, 0, 0, 36)
+statusFrame.Position = UDim2.new(0.05, 0, 0, 50)
+statusFrame.BackgroundColor3 = Color3.fromRGB(22, 28, 35)
+statusFrame.BorderSizePixel = 0
+statusFrame.Parent = mainFrame
+
+local statusCorner = Instance.new("UICorner")
+statusCorner.CornerRadius = UDim.new(0, 8)
+statusCorner.Parent = statusFrame
+
+local statusDot = Instance.new("Frame")
+statusDot.Size = UDim2.new(0, 10, 0, 10)
+statusDot.Position = UDim2.new(0, 12, 0.5, -5)
+statusDot.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+statusDot.BorderSizePixel = 0
+statusDot.Parent = statusFrame
+
+local dotCorner = Instance.new("UICorner")
+dotCorner.CornerRadius = UDim.new(1, 0)
+dotCorner.Parent = statusDot
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -50, 1, 0)
+statusLabel.Position = UDim2.new(0, 25, 0, 0)
+statusLabel.BackgroundTransparency = 1
+statusLabel.TextColor3 = Color3.fromRGB(200, 50, 50)
+statusLabel.Text = "OFF"
+statusLabel.TextSize = 14
+statusLabel.Font = Enum.Font.GothamBold
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.Parent = statusFrame
+
+local hotkeyHint = Instance.new("TextLabel")
+hotkeyHint.Size = UDim2.new(0, 40, 1, 0)
+hotkeyHint.Position = UDim2.new(1, -45, 0, 0)
+hotkeyHint.Text = "[H]"
+hotkeyHint.TextColor3 = Color3.fromRGB(150, 150, 150)
+hotkeyHint.BackgroundTransparency = 1
+hotkeyHint.TextSize = 12
+hotkeyHint.Font = Enum.Font.Gotham
+hotkeyHint.Parent = statusFrame
+
+local espStatusFrame = Instance.new("Frame")
+espStatusFrame.Size = UDim2.new(0.9, 0, 0, 36)
+espStatusFrame.Position = UDim2.new(0.05, 0, 0, 90)
+espStatusFrame.BackgroundColor3 = Color3.fromRGB(22, 28, 35)
+espStatusFrame.BorderSizePixel = 0
+espStatusFrame.Parent = mainFrame
+
+local espStatusCorner = Instance.new("UICorner")
+espStatusCorner.CornerRadius = UDim.new(0, 8)
+espStatusCorner.Parent = espStatusFrame
+
+local espStatusDot = Instance.new("Frame")
+espStatusDot.Size = UDim2.new(0, 10, 0, 10)
+espStatusDot.Position = UDim2.new(0, 12, 0.5, -5)
+espStatusDot.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+espStatusDot.BorderSizePixel = 0
+espStatusDot.Parent = espStatusFrame
+
+local espDotCorner = Instance.new("UICorner")
+espDotCorner.CornerRadius = UDim.new(1, 0)
+espDotCorner.Parent = espStatusDot
+
+local espStatusLabel = Instance.new("TextLabel")
+espStatusLabel.Size = UDim2.new(1, -50, 1, 0)
+espStatusLabel.Position = UDim2.new(0, 25, 0, 0)
+espStatusLabel.BackgroundTransparency = 1
+espStatusLabel.TextColor3 = Color3.fromRGB(200, 50, 50)
+espStatusLabel.Text = "OFF"
+espStatusLabel.TextSize = 14
+espStatusLabel.Font = Enum.Font.GothamBold
+espStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+espStatusLabel.Parent = espStatusFrame
+
+local espHotkeyHint = Instance.new("TextLabel")
+espHotkeyHint.Size = UDim2.new(0, 40, 1, 0)
+espHotkeyHint.Position = UDim2.new(1, -45, 0, 0)
+espHotkeyHint.Text = "[J]"
+espHotkeyHint.TextColor3 = Color3.fromRGB(150, 150, 150)
+espHotkeyHint.BackgroundTransparency = 1
+espHotkeyHint.TextSize = 12
+espHotkeyHint.Font = Enum.Font.Gotham
+espHotkeyHint.Parent = espStatusFrame
+
+local speedContainer = Instance.new("Frame")
+speedContainer.Size = UDim2.new(0.9, 0, 0, 50)
+speedContainer.Position = UDim2.new(0.05, 0, 0, 135)
+speedContainer.BackgroundTransparency = 1
+speedContainer.Parent = mainFrame
+
+local speedValue = Instance.new("TextLabel")
+speedValue.Size = UDim2.new(0.5, 0, 1, 0)
+speedValue.Text = tostring(boostForce)
+speedValue.TextColor3 = Color3.fromRGB(100, 200, 255)
+speedValue.BackgroundTransparency = 1
+speedValue.TextSize = 32
+speedValue.Font = Enum.Font.GothamBold
+speedValue.TextXAlignment = Enum.TextXAlignment.Left
+speedValue.Parent = speedContainer
+
+local speedUnit = Instance.new("TextLabel")
+speedUnit.Size = UDim2.new(0.5, 0, 1, 0)
+speedUnit.Position = UDim2.new(0.5, 0, 0, 10)
+speedUnit.Text = "studs/s"
+speedUnit.TextColor3 = Color3.fromRGB(140, 150, 170)
+speedUnit.BackgroundTransparency = 1
+speedUnit.TextSize = 14
+speedUnit.Font = Enum.Font.Gotham
+speedUnit.TextXAlignment = Enum.TextXAlignment.Right
+speedUnit.Parent = speedContainer
+
+local sliderFrame = Instance.new("Frame")
+sliderFrame.Size = UDim2.new(0.9, 0, 0, 30)
+sliderFrame.Position = UDim2.new(0.05, 0, 0, 190)
+sliderFrame.BackgroundTransparency = 1
+sliderFrame.Parent = mainFrame
+
+local sliderBack = Instance.new("Frame")
+sliderBack.Size = UDim2.new(1, 0, 0, 8)
+sliderBack.Position = UDim2.new(0, 0, 0.5, -4)
+sliderBack.BackgroundColor3 = Color3.fromRGB(40, 45, 55)
+sliderBack.BorderSizePixel = 0
+sliderBack.Parent = sliderFrame
+
+local sliderBackCorner = Instance.new("UICorner")
+sliderBackCorner.CornerRadius = UDim.new(1, 0)
+sliderBackCorner.Parent = sliderBack
+
+local sliderFill = Instance.new("Frame")
+sliderFill.Size = UDim2.new(boostForce / MAX_SPEED, 0, 1, 0)
+sliderFill.BackgroundColor3 = Color3.fromRGB(60, 160, 240)
+sliderFill.BorderSizePixel = 0
+sliderFill.Parent = sliderBack
+
+local sliderFillCorner = Instance.new("UICorner")
+sliderFillCorner.CornerRadius = UDim.new(1, 0)
+sliderFillCorner.Parent = sliderFill
+
+local sliderBtn = Instance.new("TextButton")
+sliderBtn.Size = UDim2.new(0, 20, 0, 20)
+sliderBtn.Position = UDim2.new(boostForce / MAX_SPEED, -10, 0.5, -10)
+sliderBtn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+sliderBtn.Text = ""
+sliderBtn.AutoButtonColor = false
+sliderBtn.Parent = sliderFrame
+
+local btnCorner = Instance.new("UICorner")
+btnCorner.CornerRadius = UDim.new(1, 0)
+btnCorner.Parent = sliderBtn
+
+local btnStroke = Instance.new("UIStroke")
+btnStroke.Thickness = 2
+btnStroke.Color = Color3.fromRGB(60, 160, 240)
+btnStroke.Transparency = 0.5
+btnStroke.Parent = sliderBtn
+
+local minLabel = Instance.new("TextLabel")
+minLabel.Size = UDim2.new(0, 30, 0, 20)
+minLabel.Position = UDim2.new(0.05, 0, 0, 225)
+minLabel.Text = "0"
+minLabel.TextColor3 = Color3.fromRGB(120, 130, 150)
+minLabel.BackgroundTransparency = 1
+minLabel.TextSize = 12
+minLabel.Font = Enum.Font.Gotham
+minLabel.Parent = mainFrame
+
+local maxLabel = Instance.new("TextLabel")
+maxLabel.Size = UDim2.new(0, 30, 0, 20)
+maxLabel.Position = UDim2.new(0.95, -30, 0, 225)
+maxLabel.Text = tostring(MAX_SPEED)
+maxLabel.TextColor3 = Color3.fromRGB(120, 130, 150)
+maxLabel.BackgroundTransparency = 1
+maxLabel.TextSize = 12
+maxLabel.Font = Enum.Font.Gotham
+maxLabel.TextXAlignment = Enum.TextXAlignment.Right
+maxLabel.Parent = mainFrame
+
+local creditsLabel = Instance.new("TextLabel")
+creditsLabel.Size = UDim2.new(1, -20, 0, 30)
+creditsLabel.Position = UDim2.new(0, 10, 0, 260)
+creditsLabel.BackgroundTransparency = 1
+creditsLabel.TextColor3 = Color3.fromRGB(100, 100, 100)
+creditsLabel.Text = "Interface by Hysagen | SpeedHack by Moyflez"
+creditsLabel.TextSize = 10
+creditsLabel.Font = Enum.Font.Gotham
+creditsLabel.TextXAlignment = Enum.TextXAlignment.Center
+creditsLabel.Parent = mainFrame
+
+local function createESPForLiveObject(obj)
+    if not obj:IsA("Model") then return end
+    if not obj:FindFirstChild("Humanoid") then return end
+    if obj:FindFirstChild("LiveESP_Highlight") then return end
+    
+    local primaryPart = obj.PrimaryPart or obj:FindFirstChild("HumanoidRootPart") or obj:FindFirstChild("Torso") or obj:FindFirstChild("Head")
+    if not primaryPart then return end
+    
+    local highlight = Instance.new("Highlight")
+    highlight.Name = "LiveESP_Highlight"
+    highlight.Adornee = obj
+    highlight.FillColor = Color3.fromRGB(255, 0, 0)
+    highlight.FillTransparency = 0.4
+    highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
+    highlight.OutlineTransparency = 0
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Parent = obj
+    
+    table.insert(espObjects, highlight)
+end
+
+local function updateLiveESP()
+    if not liveFolder then return end
+    for _, obj in pairs(liveFolder:GetChildren()) do
+        createESPForLiveObject(obj)
+    end
+end
+
+local function clearAllESP()
+    for _, highlight in pairs(espObjects) do
+        pcall(function() highlight:Destroy() end)
+    end
+    espObjects = {}
+end
+
+local function toggleESP()
+    espEnabled = not espEnabled
+    
+    if espEnabled then
+        espStatusLabel.Text = "ON"
+        espStatusLabel.TextColor3 = Color3.fromRGB(50, 200, 50)
+        TweenService:Create(espStatusDot, TweenInfo.new(0.3), {BackgroundColor3 = Color3.fromRGB(50, 200, 50)}):Play()
+        
+        updateLiveESP()
+        
+        if liveFolder then
+            liveFolder.ChildAdded:Connect(function(child)
+                if espEnabled then createESPForLiveObject(child) end
+            end)
+        end
+    else
+        espStatusLabel.Text = "OFF"
+        espStatusLabel.TextColor3 = Color3.fromRGB(200, 50, 50)
+        TweenService:Create(espStatusDot, TweenInfo.new(0.3), {BackgroundColor3 = Color3.fromRGB(200, 50, 50)}):Play()
+        clearAllESP()
+    end
+end
+
+local dragging = false
+
+sliderBtn.MouseButton1Down:Connect(function()
+	dragging = true
+	TweenService:Create(sliderBtn, TweenInfo.new(0.1), {Size = UDim2.new(0, 24, 0, 24)}):Play()
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = false
+		TweenService:Create(sliderBtn, TweenInfo.new(0.2), {Size = UDim2.new(0, 20, 0, 20)}):Play()
+	end
+end)
+
+RunService.RenderStepped:Connect(function()
+	if dragging and guiActive then
+		local mousePos = UserInputService:GetMouseLocation().X
+		local absPos = sliderBack.AbsolutePosition.X
+		local size = sliderBack.AbsoluteSize.X
+		
+		local relativePos = math.clamp((mousePos - absPos) / size, 0, 1)
+		
+		sliderBtn.Position = UDim2.new(relativePos, -10, 0.5, -10)
+		sliderFill.Size = UDim2.new(relativePos, 0, 1, 0)
+		
+		local newForce = math.floor(relativePos * MAX_SPEED)
+		if newForce ~= boostForce then
+			boostForce = newForce
+			speedValue.Text = tostring(boostForce)
+			
+			TweenService:Create(speedValue, TweenInfo.new(0.1), {TextColor3 = Color3.fromRGB(255, 255, 100)}):Play()
+			TweenService:Create(speedValue, TweenInfo.new(0.2), {TextColor3 = Color3.fromRGB(100, 200, 255)}):Play()
+		end
+	end
+end)
+
+local function updatePhysics()
+    if not isToggled or not guiActive or resetFlag then
+        if velocity then
+            velocity.MaxForce = 0
+            velocity.VectorVelocity = Vector3.zero
+        end
+        lockedY = nil
+        return
+    end
+    
+    if player.Character and humanoid and humanoid.Health > 0 then
+        local root = hrp
+        
+        if root then
+            if lastPosition ~= Vector3.zero then
+                local dist = (root.Position - lastPosition).Magnitude
+                if dist > 25 then
+                    hardReset()
+                    return
+                end
+            end
+            lastPosition = root.Position
+
+            local moveDir = humanoid.MoveDirection
+            local state = humanoid:GetState()
+            isAirborne = (state == Enum.HumanoidStateType.Freefall or state == Enum.HumanoidStateType.Jumping)
+            
+            local rayParam = RaycastParams.new()
+            rayParam.FilterDescendantsInstances = {player.Character}
+            rayParam.FilterType = Enum.RaycastFilterType.Exclude
+            local floorRay = workspace:Raycast(root.Position, Vector3.new(0, -5, 0), rayParam)
+
+            if isAirborne then
+                lockedY = nil
+            elseif floorRay and (lockedY == nil or math.abs(root.Position.Y - lockedY) > 5) then
+                lockedY = root.Position.Y
+            end
+
+            if moveDir.Magnitude > 0.1 then
+                local velocityVector = moveDir * boostForce
+                
+                if lockedY ~= nil and not isAirborne then
+                    local nextPos = root.Position + (velocityVector * (RunService.Heartbeat:Wait() or 0.016))
+                    root.CFrame = root.CFrame:Lerp(CFrame.new(nextPos.X, lockedY, nextPos.Z) * root.CFrame.Rotation, 0.3)
+                    root.AssemblyLinearVelocity = Vector3.new(velocityVector.X, 0, velocityVector.Z)
+                else
+                    root.AssemblyLinearVelocity = Vector3.new(velocityVector.X, root.AssemblyLinearVelocity.Y, velocityVector.Z)
+                end
+            else
+                if lockedY ~= nil and not isAirborne then
+                    root.CFrame = CFrame.new(root.Position.X, lockedY, root.Position.Z) * root.CFrame.Rotation
+                    root.AssemblyLinearVelocity = Vector3.zero
+                else
+                    root.AssemblyLinearVelocity = Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
+                end
+            end
+            
+            root.AssemblyAngularVelocity = Vector3.zero
+        end
+    end
+end
+
+RunService.Heartbeat:Connect(updatePhysics)
+
+local function normalPhysics()
+    if not isToggled and velocity and guiActive then
+        if humanoid and humanoid.MoveDirection.Magnitude > 0.1 then
+            attachment.Parent = hrp
+            velocity.Parent = hrp
+            velocity.MaxForce = 1500000
+            targetVelocity = humanoid.MoveDirection * 16
+            currentVelocity = currentVelocity:Lerp(targetVelocity, 0.1)
+            velocity.VectorVelocity = currentVelocity
+        else
+            if currentVelocity.Magnitude > 0.1 then
+                currentVelocity = currentVelocity:Lerp(Vector3.new(), 0.2)
+                velocity.VectorVelocity = currentVelocity
+            else
+                velocity.MaxForce = 0
+            end
+        end
+    end
+end
+
+RunService.Heartbeat:Connect(normalPhysics)
+
+local function toggleSpeed()
+	isToggled = not isToggled
+	
+	if isToggled then
+		statusLabel.Text = "ON"
+		statusLabel.TextColor3 = Color3.fromRGB(50, 200, 50)
+		TweenService:Create(statusDot, TweenInfo.new(0.3), {BackgroundColor3 = Color3.fromRGB(50, 200, 50)}):Play()
+        
+        if velocity then
+            velocity.MaxForce = 0
+            velocity.VectorVelocity = Vector3.zero
+        end
+        
+        if player.Character and hrp then
+            lastPosition = hrp.Position
+        end
+	else
+		statusLabel.Text = "OFF"
+		statusLabel.TextColor3 = Color3.fromRGB(200, 50, 50)
+		TweenService:Create(statusDot, TweenInfo.new(0.3), {BackgroundColor3 = Color3.fromRGB(200, 50, 50)}):Play()
+        lockedY = nil
+	end
+end
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+	if not gpe then
+		if input.KeyCode == Enum.KeyCode.H then
+			toggleSpeed()
+		elseif input.KeyCode == Enum.KeyCode.J then
+			toggleESP()
+		end
+	end
+end)
+
+closeButton.MouseEnter:Connect(function()
+	TweenService:Create(closeButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(220, 80, 80)}):Play()
+end)
+
+closeButton.MouseLeave:Connect(function()
+	TweenService:Create(closeButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(200, 60, 60)}):Play()
+end)
+
+closeButton.MouseButton1Click:Connect(function()
+	guiActive = false
+	isToggled = false
+	clearAllESP()
+    
+	TweenService:Create(mainFrame, TweenInfo.new(0.3), {BackgroundTransparency = 1}):Play()
+	TweenService:Create(titleBar, TweenInfo.new(0.3), {BackgroundTransparency = 1}):Play()
+	TweenService:Create(statusFrame, TweenInfo.new(0.3), {BackgroundTransparency = 1}):Play()
+	TweenService:Create(espStatusFrame, TweenInfo.new(0.3), {BackgroundTransparency = 1}):Play()
+	
+	wait(0.3)
+	
+    if velocity then velocity:Destroy() end
+    if attachment then attachment:Destroy() end
+	screenGui:Destroy()
+end)
+
+if not liveFolder then
+    espStatusLabel.Text = "(NO FOLDER)"
+end
+
+mainFrame.BackgroundTransparency = 0.2
+TweenService:Create(mainFrame, TweenInfo.new(0.4), {BackgroundTransparency = 0}):Play()
